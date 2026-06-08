@@ -170,3 +170,76 @@ def run_availability_watch() -> List[Dict]:
                 logger.debug("WATCH: %s is registered by a third party", domain_name)
             results.append({"domain": domain_name, "status": status})
     return results
+
+
+# ---------------------------------------------------------------------------
+# Daily morning summary
+# ---------------------------------------------------------------------------
+
+def run_daily_summary() -> None:
+    """Send a full morning digest of all registered + watchlist domains to Telegram."""
+    from datetime import date
+    today = date.today().strftime("%B %d, %Y")
+
+    # --- Registered domains section ---
+    try:
+        domains = fetch_registered_domains()
+    except Exception as exc:
+        logger.error("Daily summary: failed to fetch domains: %s", exc)
+        domains = []
+
+    registered_lines = []
+    for domain in domains:
+        name = domain.get("name", "unknown")
+        days_left = _days_until_expiry(domain)
+        if days_left is None:
+            registered_lines.append(f"• <code>{name}</code> — expiry unknown")
+        elif days_left >= 0:
+            registered_lines.append(f"• <code>{name}</code> — expires in {days_left}d")
+        else:
+            days_since = abs(days_left)
+            days_until_drop = COM_DROP_DAYS - days_since
+            if days_until_drop > 0:
+                registered_lines.append(
+                    f"• <code>{name}</code> — ⏳ in redemption, drops in ~{days_until_drop}d"
+                )
+            else:
+                registered_lines.append(
+                    f"• <code>{name}</code> — 🔴 DROP IMMINENT"
+                )
+
+    # --- Watchlist section ---
+    try:
+        your_domains = {d.get("name", "").lower() for d in domains}
+    except Exception:
+        your_domains = set()
+
+    watchlist_lines = []
+    for domain_name in settings.watchlist:
+        available = check_domain_availability(domain_name)
+        if available:
+            watchlist_lines.append(f"• <code>{domain_name}</code> — 🟢 AVAILABLE NOW!")
+        elif domain_name.lower() in your_domains:
+            days_left = next(
+                (_days_until_expiry(d) for d in domains if d.get("name", "").lower() == domain_name.lower()),
+                None,
+            )
+            days_until_drop = COM_DROP_DAYS - abs(days_left) if days_left is not None and days_left < 0 else None
+            drop_str = f"~{days_until_drop}d" if days_until_drop and days_until_drop > 0 else "imminent"
+            watchlist_lines.append(f"• <code>{domain_name}</code> — ⏳ redemption, drops in {drop_str}")
+        else:
+            watchlist_lines.append(f"• <code>{domain_name}</code> — 🔒 owned by someone else")
+
+    registered_block = "\n".join(registered_lines) if registered_lines else "No registered domains found."
+    watchlist_block = "\n".join(watchlist_lines) if watchlist_lines else "Watchlist is empty."
+
+    message = (
+        f"☀️ <b>Daily Domain Report — {today}</b>\n"
+        f"━━━━━━━━━━━━━━━━\n\n"
+        f"<b>Your Registered Domains:</b>\n{registered_block}\n\n"
+        f"<b>Watchlist:</b>\n{watchlist_block}\n\n"
+        f"━━━━━━━━━━━━━━━━\n"
+        f"<i>Next report tomorrow morning.</i>"
+    )
+    send_telegram(message)
+    logger.info("Daily summary sent.")

@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     watchlist_domains: str = ""
     # Optimal: 10s (10% of rate limit with 4 domains). Min safe = ceil(domains/4) seconds.
     watch_interval_seconds: int = 10
+    # Daily summary time in 24h format HH:MM (server local time)
+    daily_summary_time: str = "10:00"
 
     @property
     def watchlist(self) -> List[str]:

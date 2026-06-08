@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI, HTTPException
 
-from .cloudflare_client import run_availability_watch, run_monitor, send_telegram
+from .cloudflare_client import run_availability_watch, run_daily_summary, run_monitor, send_telegram
 from .config import settings
 
 logging.basicConfig(
@@ -20,13 +20,17 @@ scheduler = BackgroundScheduler()
 async def lifespan(app: FastAPI):
     # Expiry monitor: every 24 hours
     scheduler.add_job(run_monitor, "interval", hours=24, id="domain_monitor")
-    # Availability watch: normal mode every 5 minutes, aggressive mode every 1 minute
+    # Availability watch
     watch_interval = settings.watch_interval_seconds
     scheduler.add_job(run_availability_watch, "interval", seconds=watch_interval, id="availability_watch")
+    # Daily morning summary at configured time (e.g. 08:00)
+    summary_hour, summary_minute = map(int, settings.daily_summary_time.split(":"))
+    scheduler.add_job(run_daily_summary, "cron", hour=summary_hour, minute=summary_minute, id="daily_summary")
     scheduler.start()
     logger.info(
-        "Scheduler started — expiry monitor every 24h, availability watch every %ds",
+        "Scheduler started — monitor every 24h, availability watch every %ds, daily summary at %s",
         watch_interval,
+        settings.daily_summary_time,
     )
     yield
     scheduler.shutdown(wait=False)
@@ -65,6 +69,17 @@ def trigger_availability_watch():
         return {"status": "completed", "results": results}
     except Exception as exc:
         logger.exception("Manual availability watch failed")
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/trigger-summary", tags=["ops"])
+def trigger_summary():
+    """Manually fire the daily morning summary right now."""
+    try:
+        run_daily_summary()
+        return {"status": "summary sent"}
+    except Exception as exc:
+        logger.exception("Manual summary trigger failed")
         raise HTTPException(status_code=500, detail=str(exc))
 
 
